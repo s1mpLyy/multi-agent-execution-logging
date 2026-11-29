@@ -6,11 +6,19 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (
+    DEFAULT_CENTRAL,
+    DEFAULT_LOG_DIR,
+    invalid_agent_id_reason,
+    one_line,
+)
+
 
 def parse_file(spec: str) -> tuple[str, str]:
     path, sep, desc = spec.partition("::")
-    path = path.strip()
-    desc = desc.strip() if sep else ""
+    path = one_line(path)
+    desc = one_line(desc) if sep else ""
     return path, desc or "updated"
 
 
@@ -65,8 +73,8 @@ def main() -> None:
         "(and an optional per-agent log)."
     )
     parser.add_argument("--root", default=".", help="Repo root. Defaults to cwd.")
-    parser.add_argument("--central", default="docs/code-base-ai-update-logs.md")
-    parser.add_argument("--log-dir", default="docs/agent-logs")
+    parser.add_argument("--central", default=DEFAULT_CENTRAL)
+    parser.add_argument("--log-dir", default=DEFAULT_LOG_DIR)
     parser.add_argument("--title", required=True, help="Short entry title.")
     parser.add_argument("--summary", required=True,
                         help="1-3 sentences on what changed.")
@@ -90,6 +98,15 @@ def main() -> None:
         if not parse_file(spec)[0]:
             sys.exit(f"Empty file path in --file spec: {spec!r}")
 
+    title = one_line(args.title)
+    summary = one_line(args.summary)
+    follow_ups = one_line(args.follow_ups)
+    notes = one_line(args.notes)
+    if not title:
+        sys.exit("--title must not be blank.")
+    if not summary:
+        sys.exit("--summary must not be blank.")
+
     root = Path(args.root).resolve()
     central_path = root / args.central
     if not central_path.exists():
@@ -98,24 +115,31 @@ def main() -> None:
             "Run bootstrap_logging_structure.py first."
         )
 
-    append_entry(
-        central_path,
-        central_entry(args.date, args.title, args.summary,
-                      args.files, args.follow_ups),
-    )
-    print(f"central_entry_appended={central_path}")
-
+    # Resolve the per-agent log before writing anything: a failure after the
+    # central append would leave an entry that a retry then duplicates.
+    agent_path = None
     if args.agent_id:
+        reason = invalid_agent_id_reason(args.agent_id)
+        if reason:
+            sys.exit(reason)
         agent_path = root / args.log_dir / f"{args.agent_id}.md"
         if not agent_path.exists():
             sys.exit(
                 f"Per-agent log for '{args.agent_id}' not found at "
                 f"{agent_path}. Run register_agent_log.py first."
             )
+
+    append_entry(
+        central_path,
+        central_entry(args.date, title, summary, args.files, follow_ups),
+    )
+    print(f"central_entry_appended={central_path}")
+
+    if agent_path:
         append_entry(
             agent_path,
-            agent_entry(args.date, args.title, args.summary,
-                        args.files, args.central, args.notes),
+            agent_entry(args.date, title, summary,
+                        args.files, args.central, notes),
         )
         print(f"agent_entry_appended={agent_path}")
 

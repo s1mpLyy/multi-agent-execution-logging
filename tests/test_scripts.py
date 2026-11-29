@@ -295,3 +295,192 @@ def test_scripts_handle_non_ascii(tmp_path: Path) -> None:
     )
     assert "## 2026-05-17 — Café — déjà vu 日本語" in central
     assert "- `src/café.py` — renommé" in central
+
+
+def registry_rows(registry: Path) -> list[list[str]]:
+    """Registry table rows as cells, honouring `\\|` escapes inside a cell."""
+    import re
+
+    return [
+        [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        for line in registry.read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("|")
+    ]
+
+
+def test_add_entry_unknown_agent_writes_nothing(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    central = tmp_path / "docs" / "code-base-ai-update-logs.md"
+    before = central.read_text()
+    result = run_nocheck(
+        ADD_ENTRY,
+        "--root", str(tmp_path),
+        "--title", "T",
+        "--summary", "S",
+        "--file", "a.py",
+        "--agent-id", "ghost-agent",
+    )
+    assert result.returncode != 0
+    assert central.read_text() == before
+
+
+def test_register_rejects_unsafe_agent_id(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    run(BOOTSTRAP, "--root", str(root))
+    registry = root / "docs" / "agent-execution-registry.md"
+    before = registry.read_text()
+    for bad in ("../../escaped", "a/b", "..", ".hidden", "with space"):
+        result = run_nocheck(
+            REGISTER,
+            "--root", str(root),
+            "--agent-label", "X",
+            "--agent-id", bad,
+        )
+        assert result.returncode != 0, bad
+        assert "agent-id" in result.stderr.lower()
+    assert registry.read_text() == before
+    assert not (root / "escaped.md").exists()
+    assert list((root / "docs" / "agent-logs").iterdir()) == []
+
+
+def test_add_entry_rejects_unsafe_agent_id(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    run(BOOTSTRAP, "--root", str(root))
+    outside = root / "outside.md"
+    outside.write_text("untouched\n")
+    result = run_nocheck(
+        ADD_ENTRY,
+        "--root", str(root),
+        "--title", "T",
+        "--summary", "S",
+        "--file", "a.py",
+        "--agent-id", "../../outside",
+    )
+    assert result.returncode != 0
+    assert "agent-id" in result.stderr.lower()
+    assert outside.read_text() == "untouched\n"
+
+
+def test_register_escapes_pipes_in_registry_cells(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    args = [
+        "--root", str(tmp_path),
+        "--agent-label", "A | B",
+        "--agent-id", "ab",
+        "--notes", "x | y",
+    ]
+    run(REGISTER, *args)
+    run(REGISTER, *args)
+    registry = tmp_path / "docs" / "agent-execution-registry.md"
+    rows = [r for r in registry_rows(registry) if r[1] == "`ab`"]
+    assert len(rows) == 1
+    assert len(rows[0]) == 4
+    assert rows[0][0] == r"A \| B"
+    assert rows[0][3] == r"x \| y"
+
+
+def test_register_collapses_newlines_in_label(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    run(
+        REGISTER,
+        "--root", str(tmp_path),
+        "--agent-label", "Line one\n| Forged | `forged` | x | y |",
+        "--agent-id", "real",
+    )
+    registry = tmp_path / "docs" / "agent-execution-registry.md"
+    ids = [r[1] for r in registry_rows(registry)]
+    assert "`forged`" not in ids
+    assert ids.count("`real`") == 1
+
+
+def test_add_entry_collapses_newlines_into_one_heading(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    run(
+        ADD_ENTRY,
+        "--root", str(tmp_path),
+        "--title", "Line one\n## 1999-01-01 — Forged",
+        "--summary", "First.\n\n## 1999-01-02 — Also forged",
+        "--file", "a.py::changed\n## 1999-01-03 — Forged again",
+        "--follow-ups", "later\n## 1999-01-04 — Nope",
+        "--date", "2026-05-17",
+    )
+    central = (tmp_path / "docs" / "code-base-ai-update-logs.md").read_text()
+    entries = central.split("-->", 1)[1]
+    headings = [ln for ln in entries.splitlines() if ln.startswith("## ")]
+    assert headings == ["## 2026-05-17 — Line one ## 1999-01-01 — Forged"]
+
+
+def test_add_entry_rejects_blank_title(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    central = tmp_path / "docs" / "code-base-ai-update-logs.md"
+    before = central.read_text()
+    result = run_nocheck(
+        ADD_ENTRY,
+        "--root", str(tmp_path),
+        "--title", " \n ",
+        "--summary", "S",
+        "--file", "a.py",
+    )
+    assert result.returncode != 0
+    assert "title" in result.stderr.lower()
+    assert central.read_text() == before
+
+
+def test_register_custom_log_dir_links_to_real_file(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    run(
+        REGISTER,
+        "--root", str(tmp_path),
+        "--agent-label", "C",
+        "--agent-id", "c",
+        "--log-dir", "logs/ai",
+    )
+    registry = tmp_path / "docs" / "agent-execution-registry.md"
+    assert (tmp_path / "logs" / "ai" / "c.md").exists()
+    row = next(r for r in registry_rows(registry) if r[1] == "`c`")
+    assert row[2] == "[../logs/ai/c.md](../logs/ai/c.md)"
+    assert (registry.parent / "../logs/ai/c.md").resolve().exists()
+
+
+def test_register_default_link_unchanged(tmp_path: Path) -> None:
+    run(BOOTSTRAP, "--root", str(tmp_path))
+    run(REGISTER, "--root", str(tmp_path), "--agent-label", "C", "--agent-id", "c")
+    registry = tmp_path / "docs" / "agent-execution-registry.md"
+    row = next(r for r in registry_rows(registry) if r[1] == "`c`")
+    assert row[2] == "[agent-logs/c.md](./agent-logs/c.md)"
+
+
+def test_bootstrap_accepts_custom_paths(tmp_path: Path) -> None:
+    run(
+        BOOTSTRAP,
+        "--root", str(tmp_path),
+        "--central", "ai/changes.md",
+        "--registry", "ai/registry.md",
+        "--log-dir", "ai/agents",
+    )
+    assert (tmp_path / "ai" / "changes.md").exists()
+    assert (tmp_path / "ai" / "registry.md").exists()
+    assert (tmp_path / "ai" / "agents").is_dir()
+    assert not (tmp_path / "docs").exists()
+    # The same flags then work end to end with the other two scripts.
+    run(
+        REGISTER,
+        "--root", str(tmp_path),
+        "--registry", "ai/registry.md",
+        "--log-dir", "ai/agents",
+        "--agent-label", "C",
+        "--agent-id", "c",
+    )
+    run(
+        ADD_ENTRY,
+        "--root", str(tmp_path),
+        "--central", "ai/changes.md",
+        "--log-dir", "ai/agents",
+        "--title", "T",
+        "--summary", "S",
+        "--file", "a.py",
+        "--agent-id", "c",
+        "--date", "2026-05-17",
+    )
+    assert "## 2026-05-17 — T" in (tmp_path / "ai" / "changes.md").read_text()
+    assert "## 2026-05-17 — T" in (tmp_path / "ai" / "agents" / "c.md").read_text()

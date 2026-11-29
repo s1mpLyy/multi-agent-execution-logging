@@ -34,18 +34,25 @@ Examples:
 
 Options for bootstrap:
   --root <path>   Repo root (default: current directory)
+  --central       Central log path (default: docs/code-base-ai-update-logs.md)
+  --registry      Registry path (default: docs/agent-execution-registry.md)
+  --log-dir       Per-agent log directory (default: docs/agent-logs)
 
 Options for register:
   --root          Repo root (default: current directory)
+  --registry      Registry path, if not the default
+  --log-dir       Per-agent log directory, if not the default
   --agent-label   Human-readable agent name (required)
-  --agent-id      Explicit slug (auto-generated if omitted)
+  --agent-id      Explicit slug: letters, digits, '.', '_', '-' (auto-generated if omitted)
   --tool-family   e.g. "Claude Code", "Cursor", "Codex"
   --model         e.g. "Opus 4.7", "GPT-5"
   --notes         Optional notes for the registry row
 
 Options for entry:
   --root          Repo root (default: current directory)
-  --title         Short entry title (required)
+  --central       Central log path, if not the default
+  --log-dir       Per-agent log directory, if not the default
+  --title        Short entry title (required)
   --summary       1-3 sentences on what changed (required)
   --file          Touched file as PATH[::DESCRIPTION]; repeatable (required)
   --agent-id      Also append to this per-agent log (must be registered)

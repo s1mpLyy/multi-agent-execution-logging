@@ -2,13 +2,22 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import REGISTRY_TEMPLATE
+from _common import (
+    DEFAULT_LOG_DIR,
+    DEFAULT_REGISTRY,
+    REGISTRY_TEMPLATE,
+    invalid_agent_id_reason,
+    one_line,
+    split_table_row,
+    table_cell,
+)
 
 
 def slugify(value: str) -> str:
@@ -57,10 +66,9 @@ def id_already_registered(content: str, agent_id: str) -> bool:
     """
     target = f"`{agent_id}`"
     for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("|"):
+        if not line.strip().startswith("|"):
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        cells = split_table_row(line)
         # Registry columns: Agent | ID | Log file | Notes
         if len(cells) >= 2 and cells[1] == target:
             return True
@@ -71,7 +79,7 @@ def ensure_registry_row(
     registry_path: Path,
     agent_label: str,
     agent_id: str,
-    log_file_relative_to_docs: str,
+    log_link: str,
     notes: str,
 ) -> None:
     if not registry_path.exists():
@@ -82,10 +90,11 @@ def ensure_registry_row(
     if id_already_registered(content, agent_id):
         return
 
+    href = log_link if log_link.startswith("../") else f"./{log_link}"
     row = (
-        f"| {agent_label} | `{agent_id}` | "
-        f"[{log_file_relative_to_docs}](./{log_file_relative_to_docs}) | "
-        f"{notes or 'Registered agent log'} |\n"
+        f"| {table_cell(agent_label)} | `{agent_id}` | "
+        f"[{log_link}]({href}) | "
+        f"{table_cell(notes) or 'Registered agent log'} |\n"
     )
     if not content.endswith("\n"):
         content += "\n"
@@ -97,8 +106,8 @@ def main() -> None:
         description="Register a per-agent execution log for a repo."
     )
     parser.add_argument("--root", default=".", help="Repo root. Defaults to cwd.")
-    parser.add_argument("--registry", default="docs/agent-execution-registry.md")
-    parser.add_argument("--log-dir", default="docs/agent-logs")
+    parser.add_argument("--registry", default=DEFAULT_REGISTRY)
+    parser.add_argument("--log-dir", default=DEFAULT_LOG_DIR)
     parser.add_argument("--agent-label", required=True)
     parser.add_argument("--agent-id")
     parser.add_argument("--tool-family", default="")
@@ -106,13 +115,22 @@ def main() -> None:
     parser.add_argument("--notes", default="")
     args = parser.parse_args()
 
+    agent_label = one_line(args.agent_label)
+    tool_family = one_line(args.tool_family)
+    model = one_line(args.model)
+    notes = one_line(args.notes)
+    if not agent_label:
+        sys.exit("--agent-label must not be blank.")
+
     root = Path(args.root).resolve()
     registry_path = root / args.registry
     log_dir = root / args.log_dir
     agent_id = args.agent_id or slugify(
-        " ".join(part for part in [args.tool_family, args.model] if part).strip()
-        or args.agent_label
+        " ".join(part for part in [tool_family, model] if part) or agent_label
     )
+    reason = invalid_agent_id_reason(agent_id)
+    if reason:
+        sys.exit(reason)
 
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"{agent_id}.md"
@@ -122,22 +140,22 @@ def main() -> None:
         log_path.write_text(
             encoding="utf-8",
             data=build_log_file_content(
-                agent_label=args.agent_label,
+                agent_label=agent_label,
                 agent_id=agent_id,
-                tool_family=args.tool_family,
-                model=args.model,
-                notes=args.notes,
+                tool_family=tool_family,
+                model=model,
+                notes=notes,
                 today=today,
             )
         )
 
-    log_file_relative_to_docs = f"agent-logs/{log_path.name}"
+    log_link = Path(os.path.relpath(log_path, registry_path.parent)).as_posix()
     ensure_registry_row(
         registry_path=registry_path,
-        agent_label=args.agent_label,
+        agent_label=agent_label,
         agent_id=agent_id,
-        log_file_relative_to_docs=log_file_relative_to_docs,
-        notes=args.notes,
+        log_link=log_link,
+        notes=notes,
     )
 
     print(f"registered={agent_id}")
